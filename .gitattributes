@@ -1,2 +1,7 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# シェルスクリプト(誤コミット防止フック)は Windows でも LF で取り出す。
+# core.autocrlf=true だと CRLF に変わり、sh の解釈がずれるおそれがあるため
+.githooks/* text eol=lf
+*.sh text eol=lf
