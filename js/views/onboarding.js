@@ -3,6 +3,7 @@
 // 体重・身長(カロリー計算用)+「ホーム画面に追加」案内+データ保存先の説明
 
 import { el, isIOS, isStandalone } from '../util.js';
+import { isApp } from '../platform.js';
 import { putSetting } from '../db.js';
 import { createStepper } from '../ui/stepper.js';
 import { navigate } from '../router.js';
@@ -11,7 +12,7 @@ export async function render(container) {
   const weightStepper = createStepper({ value: 60, step: 0.5, unit: 'kg', decimal: true, min: 20, max: 300 });
   const heightStepper = createStepper({ value: 165, step: 1, unit: 'cm', min: 100, max: 250 });
 
-  const installNote = !isStandalone()
+  const installNote = !isApp() && !isStandalone()
     ? el('div', { class: 'banner banner-warn' },
         el('div', {},
           el('div', { text: '📲 ホーム画面に追加してください(重要)' }),
@@ -30,7 +31,7 @@ export async function render(container) {
     ),
     installNote,
     el('div', { class: 'card mb-4' },
-      el('div', { class: 'caption', text: '🔒 データの保存先について: 記録はすべてこの端末のブラウザ内にのみ保存されます。外部のサーバーには一切送信されません。スマホとPCの間でデータを移すときは、設定画面の「エクスポート/インポート」を使います。' }),
+      el('div', { class: 'caption', text: `🔒 データの保存先について: 記録はすべてこの${isApp() ? 'アプリの中' : '端末のブラウザ内'}にのみ保存されます。外部のサーバーには一切送信されません。スマホとPCの間でデータを移すときは、設定画面の「エクスポート/インポート」を使います。` }),
     ),
     el('div', { class: 'cta-bar' },
       el('button', { class: 'btn btn-ghost', text: 'スキップ', onClick: finish(null) }),

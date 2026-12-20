@@ -10,7 +10,8 @@
 //   実行中に設定を変えても走行中のセッションは影響を受けない
 // - 完了/終了時: 各マシン→workouts、階段昇降→cardio を生成(カロリーは既存ロジックで自動算出)
 
-import { el, clear, uuid, todayStr, fmtNum, vibrate, formatDateJa } from '../util.js';
+import { el, clear, uuid, todayStr, fmtNum, formatDateJa } from '../util.js';
+import { vibrateAlarm } from '../platform.js';
 import { get, getAll, getAllByIndex, put, getSetting, putSetting } from '../db.js';
 import {
   DEFAULT_CIRCUIT, LEVEL_MAX, buildSegments, totalSeconds, formatTotal,
@@ -333,7 +334,7 @@ async function renderTimer(container, state, today, timing) {
     await putSetting('activeCircuitTimer', state);
     // 合図: マシン/有酸素開始は高め2音、レストは1音
     beep(seg.kind === 'rest' ? [660] : [880, 1180]);
-    vibrate(seg.kind === 'rest' ? 80 : [120, 60, 120]);
+    vibrateAlarm(seg.kind === 'rest' ? 80 : [120, 60, 120]);
     renderSeg();
     tick();
   }
@@ -437,7 +438,7 @@ async function showSummary(opts) {
   const sessionEx = exById[DEFAULT_CIRCUIT.sessionId] || { mets: 8.0 };
   const kcal = weightKg ? cardioKcal({ durationMin: sessionMin }, sessionEx, weightKg) : 0;
   const totalMin = sessionMin;
-  vibrate([150, 80, 150, 80, 200]);
+  vibrateAlarm([150, 80, 150, 80, 200]);
 
   const content = el('div', { class: 'text-center' },
     el('div', { styles: { fontSize: '3rem' }, text: completed ? '🎉' : '✅' }),
