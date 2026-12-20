@@ -4,7 +4,7 @@
 //
 // ★リリース手順: ファイルを変更したら必ず SHELL_VERSION を上げること(README参照)
 
-const SHELL_VERSION = 'v9';
+const SHELL_VERSION = 'v10';
 const SHELL_CACHE = `app-shell-${SHELL_VERSION}`;
 
 const SHELL_FILES = [
@@ -25,6 +25,7 @@ const SHELL_FILES = [
   './js/logic/stats.js',
   './js/logic/suggestion.js',
   './js/logic/sync.js',
+  './js/logic/backup.js',
   './js/ui/components.js',
   './js/ui/icons.js',
   './js/ui/stepper.js',

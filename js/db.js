@@ -63,6 +63,14 @@ export function openDB() {
   return dbPromise;
 }
 
+/** @type {((store: string, key?: string) => void)|null} */
+let writeListener = null;
+
+/** 書き込みが終わるたびに呼ぶ(アプリの自動の控えが使う) */
+export function onWrite(fn) { writeListener = fn; }
+
+const written = (store, key) => { if (writeListener) writeListener(store, key); };
+
 /** リクエスト→Promise変換 */
 function reqAsync(req) {
   return new Promise((resolve, reject) => {
@@ -98,6 +106,7 @@ export async function put(store, record) {
   if (!record.createdAt) record.createdAt = record.updatedAt;
   if (!('deletedAt' in record)) record.deletedAt = null;
   await reqAsync(db.transaction(store, 'readwrite').objectStore(store).put(record));
+  written(store, record.key);
   return record;
 }
 
@@ -109,6 +118,7 @@ export async function softDelete(store, key) {
   rec.updatedAt = rec.deletedAt;
   const db = await openDB();
   await reqAsync(db.transaction(store, 'readwrite').objectStore(store).put(rec));
+  written(store);
   return rec;
 }
 
@@ -120,6 +130,7 @@ export async function restore(store, key) {
   rec.updatedAt = nowISO();
   const db = await openDB();
   await reqAsync(db.transaction(store, 'readwrite').objectStore(store).put(rec));
+  written(store);
   return rec;
 }
 
@@ -127,6 +138,7 @@ export async function restore(store, key) {
 export async function hardDelete(store, key) {
   const db = await openDB();
   await reqAsync(db.transaction(store, 'readwrite').objectStore(store).delete(key));
+  written(store, key);
 }
 
 /**
@@ -140,7 +152,7 @@ export async function bulkPutSync(recordsByStore) {
   if (names.length === 0) return;
   return new Promise((resolve, reject) => {
     const tx = db.transaction(names, 'readwrite');
-    tx.oncomplete = () => resolve(undefined);
+    tx.oncomplete = () => { written(names[0]); resolve(undefined); };
     tx.onerror = () => reject(tx.error);
     tx.onabort = () => reject(tx.error || new Error('transaction aborted'));
     for (const name of names) {

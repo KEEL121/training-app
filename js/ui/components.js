@@ -60,7 +60,7 @@ export function openModal(content, opts = {}) {
  * 確認ダイアログ(Promise<boolean>)
  * @param {string} title
  * @param {string} message
- * @param {{okLabel?: string, danger?: boolean, requireText?: string}} [opts]
+ * @param {{okLabel?: string, cancelLabel?: string, danger?: boolean, requireText?: string}} [opts]
  *   requireText: この文字列の入力を必須にする(全データ削除などの二段階確認)
  */
 export function confirmDialog(title, message, opts = {}) {
@@ -69,7 +69,7 @@ export function confirmDialog(title, message, opts = {}) {
     const okBtn = el('button', {
       class: 'btn ' + (opts.danger ? 'btn-danger' : 'btn-primary'),
       text: opts.okLabel || 'OK',
-      onClick: () => { close(); resolve(true); },
+      onClick: () => { resolve(true); close(); }, // close() は onClose で「いいえ」を返すので、答えを先に決める
     });
     if (opts.requireText) {
       okBtn.setAttribute('disabled', '');
@@ -88,7 +88,7 @@ export function confirmDialog(title, message, opts = {}) {
       el('p', { class: 'text-sub mb-4', text: message }),
       inputEl ? el('div', { class: 'field' }, inputEl) : null,
       el('div', { class: 'row', styles: { justifyContent: 'flex-end' } },
-        el('button', { class: 'btn btn-ghost', text: 'キャンセル', onClick: () => { close(); resolve(false); } }),
+        el('button', { class: 'btn btn-ghost', text: opts.cancelLabel || 'キャンセル', onClick: () => close() }),
         okBtn,
       ),
     );
