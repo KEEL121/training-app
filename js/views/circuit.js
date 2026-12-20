@@ -6,12 +6,14 @@
 // - 秒数は settings.circuitTiming(設定画面で変更可)。1サイクル4セグメントの構成自体は固定
 // - 重量は準備画面で各マシンに設定(前回値プリフィル)。タイマー中は変更しない
 // - endTime方式のカウントダウン + 遷移ごとに beep+vibrate + Screen Wake Lock
+// - アプリでは時計を Android 側(platform.js の circuitClock)に任せる。画面を消しても進み、
+//   ここはその位置に合わせて表示と保存をする。画面を消さない処理(Wake Lock)は使わない
 // - 進行状態は settings.activeCircuitTimer に保持(当日のみ再開可)。開始時の秒数を同梱するため、
 //   実行中に設定を変えても走行中のセッションは影響を受けない
 // - 完了/終了時: 各マシン→workouts、階段昇降→cardio を生成(カロリーは既存ロジックで自動算出)
 
 import { el, clear, uuid, todayStr, fmtNum, formatDateJa } from '../util.js';
-import { vibrateAlarm } from '../platform.js';
+import { isApp, circuitClock, vibrateAlarm } from '../platform.js';
 import { get, getAll, getAllByIndex, put, getSetting, putSetting } from '../db.js';
 import {
   DEFAULT_CIRCUIT, LEVEL_MAX, buildSegments, totalSeconds, formatTotal,
@@ -20,7 +22,7 @@ import {
 import { cardioKcal, resolveWeight } from '../logic/calories.js';
 import { suggestLevel } from '../logic/suggestion.js';
 import { beep } from '../ui/rest-timer.js';
-import { openModal } from '../ui/components.js';
+import { openModal, toast } from '../ui/components.js';
 import { icon } from '../ui/icons.js';
 import { createStepper } from '../ui/stepper.js';
 import { navigate, onLeave } from '../router.js';
@@ -33,7 +35,9 @@ export async function render(container) {
   // 旧形式(state.weights = kg)のセッションも破棄する — レベルとkgは単位が違って
   // 流用できず、そのまま完走させると level:null の空レコードが台数ぶん残るため
   let state = await getSetting('activeCircuitTimer');
-  if (state && (state.date !== today || (!state.levels && state.weights))) {
+  // アプリの時計がまだ動いている(または完走した)なら、日付が変わっていても続きとして扱う
+  const live = isApp() && catchUp(state);
+  if (state && !live && (state.date !== today || (!state.levels && state.weights))) {
     state = null;
     await putSetting('activeCircuitTimer', null);
   }
@@ -44,6 +48,28 @@ export async function render(container) {
   } else {
     await renderPrep(container, today, normalizeTiming(await getSetting('circuitTiming')));
   }
+}
+
+/**
+ * アプリ: 画面が無い間に Android 側の時計が進んだ分を取り込む。
+ * @returns {boolean} 時計が動いている(一時停止を含む)か、最後まで終わっているか
+ */
+function catchUp(state) {
+  const pos = circuitClock.state();
+  if (pos && state && pos.sessionId === state.sessionId) {
+    applyPosition(state, pos);
+    return pos.alive || pos.finished;
+  }
+  if (pos) circuitClock.clear(); // 対になる記録が無い時計は止める
+  return false;
+}
+
+/** Android 側の時計の位置を写す。時計ごと止まっていたら、残り時間を保って一時停止にする */
+function applyPosition(state, pos) {
+  state.segIndex = pos.segIndex;
+  state.segEndAt = pos.segEndAt;
+  state.paused = pos.paused || !pos.alive;
+  state.remainingMs = pos.paused ? pos.remainingMs : Math.max(0, pos.segEndAt - Date.now());
 }
 
 /* ============ 準備画面 ============ */
@@ -89,6 +115,13 @@ async function renderPrep(container, today, timing) {
       ),
     ));
     await putSetting('circuitSafetyShown', true);
+  }
+
+  if (isApp()) {
+    container.append(el('p', {
+      class: 'caption mb-2',
+      text: '画面を消しても進みます。切り替わりは振動の回数で分かります(マシン3回・階段昇降2回・休憩1回)。',
+    }));
   }
 
   const listWrap = el('div', {});
@@ -158,14 +191,20 @@ async function renderPrep(container, today, timing) {
 
   renderList();
 
-  container.append(el('div', { class: 'cta-bar' },
-    el('button', { class: 'btn btn-primary btn-cta', text: `開始(${formatTotal(order, timing)})`, onClick: start }),
-  ));
+  const startBtn = el('button', { class: 'btn btn-primary btn-cta', text: `開始(${formatTotal(order, timing)})`, onClick: start });
+  container.append(el('div', { class: 'cta-bar' }, startBtn));
 
   async function start() {
+    if (isApp()) {
+      startBtn.disabled = true; // 許可の画面が出ている間の二重押しを防ぐ
+      if (await circuitClock.allowNotification() !== 'granted') {
+        toast('通知がオフのため、ロック画面に残り時間が出ません(振動はします)');
+      }
+    }
     for (const id of order) levels[id] = steppers[id] ? steppers[id].get() : null;
     const segs = buildSegments(order, timing, DEFAULT_CIRCUIT.aerobicId);
     const newState = {
+      sessionId: uuid(),
       order: order.slice(),
       timing: { ...timing }, // 開始時の秒数を固定(途中で設定変更されてもズレない)
       segIndex: 0,
@@ -199,11 +238,18 @@ async function renderTimer(container, state, today, timing) {
   let wakeLock = null;
 
   async function acquireWakeLock() {
+    if (isApp()) return;
     try {
       if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen');
     } catch { /* 非対応・省電力時は無視 */ }
   }
-  const onVisible = () => { if (document.visibilityState === 'visible' && !state.paused) acquireWakeLock(); };
+  const onVisible = () => {
+    const visible = document.visibilityState === 'visible';
+    if (isApp()) { // 見えていない間は表示の更新を止め、見えたら時計に合わせる
+      clearInterval(tickId);
+      if (visible) { tickId = setInterval(tick, 200); syncClock(false); }
+    } else if (visible && !state.paused) acquireWakeLock();
+  };
   document.addEventListener('visibilitychange', onVisible);
 
   // 離脱時: 走行中なら自動一時停止(復帰時に大量スキップを防ぐ)
@@ -211,9 +257,9 @@ async function renderTimer(container, state, today, timing) {
     document.removeEventListener('visibilitychange', onVisible);
     clearInterval(tickId);
     if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+    if (isApp()) circuitClock.listen(null);
     if (!state.paused && !state._finished) {
-      state.paused = true;
-      state.remainingMs = Math.max(0, state.segEndAt - Date.now());
+      pause();
       await putSetting('activeCircuitTimer', state);
     }
   });
@@ -252,6 +298,11 @@ async function renderTimer(container, state, today, timing) {
     el('button', { class: 'btn btn-danger', text: '終了', onClick: () => finish(false) }),
   ));
 
+  if (isApp()) {
+    circuitClock.listen(() => syncClock());
+    if (state.segIndex >= segs.length) { await finish(true, true); return; } // 画面が無い間に完走していた
+    if (!state.paused && !circuitClock.state()?.alive) await runClock();
+  }
   if (!state.paused) acquireWakeLock();
   tickId = setInterval(tick, 200);
   renderSeg();
@@ -314,7 +365,55 @@ async function renderTimer(container, state, today, timing) {
     const totRemain = Math.max(0, totalSec - elapsed);
     progressText.textContent = `経過 ${mmss(elapsed)} / 残り ${mmss(totRemain)}`;
 
-    if (!state.paused && rem <= 0) advance();
+    if (!state.paused && rem <= 0) {
+      if (isApp()) syncClock(); else advance();
+    }
+  }
+
+  /** アプリ: 今の位置から Android 側の時計を動かす */
+  async function runClock() {
+    const pos = circuitClock.start({
+      sessionId: state.sessionId,
+      segIndex: state.segIndex,
+      remainingMs: Math.max(0, state.segEndAt - Date.now()),
+      segs: segs.map((s) => ({
+        kind: s.kind,
+        sec: s.sec,
+        name: s.kind === 'machine' ? (exById[s.exerciseId]?.name || 'マシン') : (s.kind === 'aerobic' ? '階段昇降' : '休憩'),
+        level: (s.kind === 'machine' && state.levels?.[s.exerciseId]) || 0,
+      })),
+    });
+    if (pos) { applyPosition(state, pos); return; }
+    state.remainingMs = remainingMs();
+    state.paused = true;
+    await putSetting('activeCircuitTimer', state);
+    toast('タイマーを始められませんでした。「再開」を押してください');
+  }
+
+  /**
+   * アプリ: Android 側の時計に合わせる(区間の切り替わり、通知のボタンでの操作)。
+   * 隠れている間は何もしない。WebView は隠れて1分ほどで保存の処理が止まり、記録が途中で切れるため
+   * @param {boolean} [sound] 区間が変わっていたら音を鳴らすか
+   */
+  async function syncClock(sound = true) {
+    if (document.visibilityState !== 'visible') return;
+    const pos = circuitClock.state();
+    if (state._finished || !pos || pos.sessionId !== state.sessionId) return;
+    const { segIndex, paused } = state;
+    applyPosition(state, pos);
+    if (pos.finished) { await finish(true, true); return; }
+    if (state.segIndex === segIndex && state.paused === paused) return;
+    if (sound && state.segIndex !== segIndex) beep(curSeg().kind === 'rest' ? [660] : [880, 1180]);
+    renderSeg();
+    tick();
+    await putSetting('activeCircuitTimer', state);
+  }
+
+  function pause() {
+    const pos = isApp() ? circuitClock.pause() : null;
+    if (pos && pos.sessionId === state.sessionId) { applyPosition(state, pos); return; }
+    state.remainingMs = remainingMs();
+    state.paused = true;
   }
 
   function mmss(sec) {
@@ -343,10 +442,10 @@ async function renderTimer(container, state, today, timing) {
     if (state.paused) {
       state.paused = false;
       state.segEndAt = Date.now() + (state.remainingMs || 0);
+      if (isApp()) await runClock();
       acquireWakeLock();
     } else {
-      state.paused = true;
-      state.remainingMs = remainingMs();
+      pause();
       if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
     }
     await putSetting('activeCircuitTimer', state);
@@ -364,13 +463,19 @@ async function renderTimer(container, state, today, timing) {
     state.segEndAt = Date.now() + seg.sec * 1000;
     state.remainingMs = seg.sec * 1000;
     state.paused = false;
+    if (isApp()) await runClock();
     await putSetting('activeCircuitTimer', state);
     beep([880, 1180]);
     renderSeg();
     tick();
   }
 
-  async function finish(completed) {
+  /**
+   * @param {boolean} completed 最後まで終わったか
+   * @param {boolean} [signaled] 終わりの振動を Android 側で鳴らし済みか
+   */
+  async function finish(completed, signaled = false) {
+    if (state._finished) return; // 記録を二重に作らない
     state._finished = true;
     clearInterval(tickId);
     if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
@@ -382,7 +487,7 @@ async function renderTimer(container, state, today, timing) {
     let aerobicSegDone = 0;
     order.forEach((_id, i) => { if (state.segIndex > i * 4 + 2) aerobicSegDone++; });
 
-    const now = today;
+    const now = state.date || today; // アプリでは、日付が変わってから記録することがある
     // 各マシン → workouts。負荷レベルの履歴を残すのが目的で、durationMin は明示的に0にする。
     // カロリーはセッション全体を1件の有酸素記録で計上するため、ここで足すと二重計上になる。
     // 器具はゴム負荷でkgが分からないため weight/reps は使わず level に入れる。
@@ -416,8 +521,9 @@ async function renderTimer(container, state, today, timing) {
     }
 
     await putSetting('activeCircuitTimer', null);
+    if (isApp()) circuitClock.clear();
     await showSummary({
-      doneMachineIdx, sessionMin, stairMin, order, exById, date: now, completed,
+      doneMachineIdx, sessionMin, stairMin, order, exById, date: now, completed, signaled,
       levels: state.levels || {}, recordIdByExercise,
     });
   }
@@ -427,7 +533,7 @@ async function renderTimer(container, state, today, timing) {
 
 async function showSummary(opts) {
   const {
-    doneMachineIdx, sessionMin, stairMin, order, exById, date, completed,
+    doneMachineIdx, sessionMin, stairMin, order, exById, date, completed, signaled,
     levels, recordIdByExercise,
   } = opts;
   const bodies = await getAll('body');
@@ -438,7 +544,7 @@ async function showSummary(opts) {
   const sessionEx = exById[DEFAULT_CIRCUIT.sessionId] || { mets: 8.0 };
   const kcal = weightKg ? cardioKcal({ durationMin: sessionMin }, sessionEx, weightKg) : 0;
   const totalMin = sessionMin;
-  vibrateAlarm([150, 80, 150, 80, 200]);
+  if (!signaled) vibrateAlarm([150, 80, 150, 80, 200]);
 
   const content = el('div', { class: 'text-center' },
     el('div', { styles: { fontSize: '3rem' }, text: completed ? '🎉' : '✅' }),
@@ -447,10 +553,12 @@ async function showSummary(opts) {
     el('p', { class: 'caption mt-2', text: `${formatDateJa(date)} ・ 所要 約${totalMin}分${stairMin > 0 ? `(階段昇降 約${stairMin}分)` : ''}${kcal ? ` ・ 約${fmtNum(kcal)}kcal` : ''}` }),
     !weightKg ? el('p', { class: 'caption text-warn mt-2', text: '体重を記録するとカロリーが出ます' }) : null,
     rpeGrid(),
-    el('button', { class: 'btn btn-primary btn-cta mt-4', text: 'ホームへ', onClick: () => { close(); navigate('/'); } }),
-    el('button', { class: 'btn btn-cta mt-2', text: '履歴を見る', onClick: () => { close(); navigate('/history'); } }),
+    el('button', { class: 'btn btn-primary btn-cta mt-4', text: 'ホームへ', onClick: () => close() }),
+    el('button', { class: 'btn btn-cta mt-2', text: '履歴を見る', onClick: () => { next = '/history'; close(); } }),
   );
-  const close = openModal(content, { center: true, onClose: () => navigate('/') });
+  // 移動は閉じたときの1回だけにする(続けて2回移動すると、移った先が二重に表示される)
+  let next = '/';
+  const close = openModal(content, { center: true, onClose: () => navigate(next) });
 
   /**
    * 手応えの記録。レベルは12段階しかなく、次の段に上がるまで記録がフラットになるため、

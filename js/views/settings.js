@@ -1,15 +1,16 @@
 // @ts-check
 // settings.js — 設定(プロフィール/提案/タイマー/データ管理/エクスポート・インポート)
 
-import { el, clear, fmtNum, formatDateJa, localDateStr, isStandalone, isIOS } from '../util.js';
+import { el, clear, fmtNum, formatDateJa, formatDateTimeJa, localDateStr, isStandalone, isIOS } from '../util.js';
 import {
   getAll, getSetting, putSetting, clearAllStores, isPersisted, requestPersist, storageEstimate, uuid,
 } from '../db.js';
 import { buildExport, exportFileName, parseImport, planMerge, applyMerge } from '../logic/sync.js';
-import { isApp, saveFileInApp, shareFileInApp } from '../platform.js';
+import { backupStatus, listCopies, planRestore, restoreCopy } from '../logic/backup.js';
+import { isApp, saveFileInApp, shareFileInApp, recordBackup } from '../platform.js';
 import { seedIfNeeded, DEFAULT_SUGGESTION, DEFAULT_REST_TIMER } from '../seed.js';
 import { DEFAULT_CIRCUIT, TIMING_LIMITS, normalizeTiming, normalizeOrder, formatTotal } from '../data/circuits.js';
-import { toast, openModal, confirmDialog } from '../ui/components.js';
+import { toast, openModal, openSheet, confirmDialog } from '../ui/components.js';
 import { icon } from '../ui/icons.js';
 import { navigate } from '../router.js';
 
@@ -164,10 +165,15 @@ export async function render(container) {
   const usageText = estimate
     ? `使用量: ${fmtNum((estimate.usage || 0) / 1024 / 1024, 1)}MB`
     : '使用量: 不明';
+  const backup = isApp() ? await backupStatus() : null;
   // アプリの記録はブラウザと違い、OS が空き容量の都合で消すことはない。保護の許可や案内は出さない
-  const storageCard = isApp() ? sectionCard('記録の保存場所',
+  const storageCard = backup ? sectionCard('記録の保存場所',
     el('div', { class: 'caption mb-2', text: usageText }),
-    el('p', { class: 'caption', text: '※ 記録はこのアプリの中にだけあります。アプリを削除したり、スマホの設定でこのアプリの「ストレージを消去」をすると消えます。Google への自動バックアップもしていないので、定期的に「ファイルに保存」してください。' }),
+    el('div', { class: 'caption mb-2', text: `自動の控え: ${backup.savedAt ? formatDateTimeJa(backup.savedAt) : 'まだありません'}` }),
+    backup.failed ? el('div', { class: 'caption text-warn mb-2', text: '⚠ 最新の記録の控えを作れていません。スマホの空き容量を確認してください。' }) : null,
+    el('button', { class: 'btn', text: '控えから戻す', onClick: chooseCopy }),
+    el('p', { class: 'caption mt-2', text: '記録が変わるたびに、アプリの中に控えを自動で作ります(7日分)。万一記録が消えても、控えから戻せます。' }),
+    el('p', { class: 'caption mt-2', text: '※ 記録も控えも、このアプリの中にだけあります。アプリを削除したり、スマホの設定でこのアプリの「ストレージを消去」をすると両方消えます。Google への自動バックアップもしていないので、定期的に「ファイルに保存」してください。' }),
   ) : sectionCard('ストレージ保護',
     el('div', { class: 'row-between mb-2' },
       el('span', { text: '保護されたストレージ' }),
@@ -191,11 +197,12 @@ export async function render(container) {
     el('button', { class: 'btn btn-danger', text: '全データを削除', onClick: async () => {
       const sure = await confirmDialog(
         '全データを削除',
-        'すべての記録・種目・設定を完全に削除します。元に戻せません。先にエクスポートすることを強くおすすめします。続行するには「削除」と入力してください。',
+        `すべての記録・種目・設定${isApp() ? '・自動の控え' : ''}を完全に削除します。元に戻せません。先にエクスポートすることを強くおすすめします。続行するには「削除」と入力してください。`,
         { okLabel: '完全に削除', danger: true, requireText: '削除' },
       );
       if (!sure) return;
       await clearAllStores();
+      if (isApp()) recordBackup.clear();
       await putSetting('deviceId', uuid()); // 初期化=deviceId再発行
       await seedIfNeeded();
       toast('初期化しました');
@@ -251,6 +258,25 @@ export async function render(container) {
     navigate('/settings');
   }
 
+  /* ============ 控えから戻す(アプリ) ============ */
+  async function chooseCopy() {
+    const copies = await listCopies();
+    if (copies.length === 0) { toast('戻せる控えはまだありません'); return; }
+    openSheet('どの時点の控えから戻しますか？', copies.map((c) => ({
+      label: formatDateTimeJa(c.savedAt),
+      sub: `記録 ${c.count}件${c.lost ? '(記録が空になる前の控え)' : ''}`,
+      iconName: 'download',
+      onSelect: async () => showMergeSummary(await planRestore(c), c.skipped, {
+        title: '控えから戻す内容',
+        note: `今ある記録は消えません。控えにだけある記録を足します。${c.lost ? '種目と設定は控えの内容に戻ります。' : ''}`,
+        apply: async (plan) => {
+          await restoreCopy(c, plan);
+          return `控えから戻しました(追加${plan.adds} / 更新${plan.updates})`;
+        },
+      }),
+    })));
+  }
+
   /* ============ インポート処理 ============ */
   function doImport() {
     const fileInput = el('input', { type: 'file', accept: '.json,application/json' });
@@ -275,7 +301,8 @@ export async function render(container) {
     fileInput.click();
   }
 
-  function showMergeSummary(plan, skipped) {
+  /** 取り込む内容を見せて、「適用する」で書き込む。apply は書き込んで、知らせる文を返す */
+  function showMergeSummary(plan, skipped, { title = 'インポート内容の確認', note = '', apply = applyImport } = {}) {
     const total = plan.adds + plan.updates + plan.deletes;
     const conflictWrap = el('div', {});
     /** @type {{store: string, record: any}[]} */
@@ -306,10 +333,9 @@ export async function render(container) {
     }
 
     const applyBtn = el('button', { class: 'btn btn-primary btn-cta mt-2', text: '適用する', onClick: async () => {
-      await applyMerge(plan, resolved);
-      await putSetting('lastSyncAt', new Date().toISOString());
+      const message = await apply(plan, resolved);
       close();
-      toast(`取り込みました(追加${plan.adds} / 更新${plan.updates} / 削除${plan.deletes})。読み込んだファイルは削除を推奨します`);
+      toast(message);
       navigate('/settings');
     } });
 
@@ -321,7 +347,8 @@ export async function render(container) {
     }
 
     const close = openModal(el('div', {},
-      el('h2', { text: 'インポート内容の確認' }),
+      el('h2', { text: title }),
+      note ? el('p', { class: 'caption mb-2', text: note }) : null,
       el('div', { class: 'card mb-2' },
         el('div', { class: 'row-between' }, el('span', { text: '追加' }), el('span', { class: 'num', text: String(plan.adds) })),
         el('div', { class: 'row-between' }, el('span', { text: '更新' }), el('span', { class: 'num', text: String(plan.updates) })),
@@ -340,6 +367,12 @@ export async function render(container) {
       applyBtn,
     ));
     updateApplyState();
+  }
+
+  async function applyImport(plan, resolved) {
+    await applyMerge(plan, resolved);
+    await putSetting('lastSyncAt', new Date().toISOString());
+    return `取り込みました(追加${plan.adds} / 更新${plan.updates} / 削除${plan.deletes})。読み込んだファイルは削除を推奨します`;
   }
 
   function describeRecord(c) {

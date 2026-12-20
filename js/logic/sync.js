@@ -32,6 +32,7 @@ export async function buildExport() {
     data[store] = await getAll(store, { includeDeleted: true }); // tombstone含む全件
   }
   // deviceId はマージに使用せず、含めると端末追跡子が平文で外部に出るため同梱しない
+  data.settings = data.settings.filter((r) => r.key !== 'deviceId');
   return {
     app: 'training-log',
     schemaVersion: SCHEMA_VERSION,
@@ -201,7 +202,7 @@ export function parseImport(jsonText) {
       if (typeof raw !== 'object' || raw === null) { skipped++; continue; }
       const clean = sanitizers[store](raw);
       if (clean) data[store].push(clean);
-      else skipped++;
+      else if (store !== 'settings') skipped++; // 端末固有の設定は取り込まないだけで、不正ではない
     }
   }
   return { ok: true, data, skipped };
@@ -213,11 +214,12 @@ export function parseImport(jsonText) {
  * マージ計画を作成(まだ書き込まない)
  * @param {Object<string, any[]>} incoming parseImport済みデータ
  * @param {string|null} baselineISO 前回同期時刻(これ以降に双方が更新→競合扱い)。nullなら競合判定なし
+ * @param {string[]} [incomingWins] 更新日時に関係なく、受け取った側を優先するストア
  * @returns {Promise<{adds: number, updates: number, deletes: number,
  *   conflicts: {store: string, local: any, incoming: any}[],
  *   toWrite: Object<string, any[]>}>}
  */
-export async function planMerge(incoming, baselineISO) {
+export async function planMerge(incoming, baselineISO, incomingWins = []) {
   const toWrite = {};
   const conflicts = [];
   let adds = 0, updates = 0, deletes = 0;
@@ -248,7 +250,7 @@ export async function planMerge(incoming, baselineISO) {
         continue;
       }
 
-      const winner = pickWinner(local, inc);
+      const winner = incomingWins.includes(store) ? inc : pickWinner(local, inc);
       if (winner === inc) {
         toWrite[store].push(inc);
         if (inc.deletedAt && !local.deletedAt) deletes++;

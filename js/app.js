@@ -4,9 +4,11 @@
 import { defineRoutes, handleRoute, navigate } from './router.js';
 import { openDB, getSetting } from './db.js';
 import { seedIfNeeded } from './seed.js';
-import { isApp } from './platform.js';
+import { isApp, circuitClock } from './platform.js';
+import { startAutoBackup, copyForEmptyRecords, planRestore, restoreCopy } from './logic/backup.js';
+import { formatDateTimeJa } from './util.js';
 import { hydrateStaticIcons } from './ui/icons.js';
-import { openSheet, toast } from './ui/components.js';
+import { openSheet, confirmDialog, toast } from './ui/components.js';
 
 import * as home from './views/home.js';
 import * as workout from './views/workout.js';
@@ -55,14 +57,38 @@ async function main() {
     ]);
   });
 
+  if (isApp()) {
+    await offerRestore();
+    startAutoBackup(() => toast('記録の控えを作れませんでした。スマホの空き容量を確認してください', { duration: 8000 }));
+  }
+
   // 初回はオンボーディングへ
   const onboarded = await getSetting('onboarded');
   if (!onboarded && (location.hash === '' || location.hash === '#/')) {
     location.hash = '#/onboarding';
   }
 
+  // アプリ: 画面を作り直す前からサーキットが動いていれば、その画面から始める
+  if (isApp() && circuitClock.needsScreen()) window.history.replaceState(null, '', '#/circuit');
+
   await handleRoute();
   registerSW();
+}
+
+/** アプリ: 記録が空なのに控えが残っていれば、戻すか尋ねる(「あとで」なら、記録が空の間は次に開いたときも尋ねる) */
+async function offerRestore() {
+  const copy = await copyForEmptyRecords();
+  if (!copy) return;
+  const ok = await confirmDialog('記録が空になっています',
+    `アプリの控え(${formatDateTimeJa(copy.savedAt)} 時点・記録 ${copy.count}件)が残っています。控えから戻しますか？ あとから設定画面で戻すこともできます。`,
+    { okLabel: '控えから戻す', cancelLabel: 'あとで' });
+  if (!ok) return;
+  try {
+    await restoreCopy(copy, await planRestore(copy));
+    toast(`控えから記録 ${copy.count}件を戻しました`);
+  } catch {
+    toast('控えから戻せませんでした。設定画面からもう一度お試しください');
+  }
 }
 
 /* ---- Service Worker登録+更新トースト ---- */

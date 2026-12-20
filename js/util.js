@@ -72,6 +72,12 @@ export function formatDateJa(dateStr, withYear = false) {
   return `${withYear ? y + '年' : ''}${m}月${d}日(${wd})`;
 }
 
+/** 時刻(ミリ秒) → "6月13日(土) 9:05" */
+export function formatDateTimeJa(ms) {
+  const d = new Date(ms);
+  return `${formatDateJa(localDateStr(d))} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
 /** YYYY-MM-DD同士の日数差(a - b) */
 export function daysBetween(a, b) {
   return Math.round((parseLocal(a) - parseLocal(b)) / 86400000);
