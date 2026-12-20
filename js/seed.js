@@ -14,7 +14,7 @@ export const SCHEMA_VERSION = 2;
 
 // 既定種目セットのバージョン。新規種目を追加したらバンプする。
 // バンプ時、既存ユーザーにも未登録の既定種目がID照合で一度だけ補充される。
-export const SEED_VERSION = 4;
+export const SEED_VERSION = 5;
 
 export const DEFAULT_SUGGESTION = { targetRepsHigh: 10, targetRepsLow: 8, recoveryHours: 48 };
 export const DEFAULT_REST_TIMER = { sec: 90, enabled: true };
