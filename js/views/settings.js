@@ -7,7 +7,9 @@ import {
 } from '../db.js';
 import { buildExport, exportFileName, parseImport, planMerge, applyMerge } from '../logic/sync.js';
 import { backupStatus, listCopies, planRestore, restoreCopy } from '../logic/backup.js';
-import { isApp, saveFileInApp, shareFileInApp, recordBackup } from '../platform.js';
+import {
+  isApp, saveFileInApp, shareFileInApp, recordBackup, canVibrate, loadVibration, saveVibration,
+} from '../platform.js';
 import { seedIfNeeded, DEFAULT_SUGGESTION, DEFAULT_REST_TIMER } from '../seed.js';
 import { DEFAULT_CIRCUIT, TIMING_LIMITS, normalizeTiming, normalizeOrder, formatTotal } from '../data/circuits.js';
 import { toast, openModal, openSheet, confirmDialog } from '../ui/components.js';
@@ -67,6 +69,20 @@ export async function render(container) {
       toast('保存しました');
     } }),
   ));
+
+  /* ---- 振動 ---- */
+  const vibrationCheck = /** @type {HTMLInputElement} */ (el('input', { type: 'checkbox', onChange: async () => {
+    await saveVibration(vibrationCheck.checked);
+    toast(vibrationCheck.checked ? '振動をオンにしました' : '振動をオフにしました');
+  } }));
+  vibrationCheck.checked = await loadVibration();
+  if (canVibrate()) {
+    container.append(sectionCard('振動',
+      el('label', { class: 'field row' }, vibrationCheck, '振動を使う'),
+      el('p', { class: 'caption', text: `サーキットの切り替わり・レストタイマー・ボタンの振動です。${isApp()
+        ? 'オフにすると、画面を消している間の切り替わりは、ロック画面の通知でしか分かりません。' : ''}` }),
+    ));
+  }
 
   /* ---- サーキット設定 ---- */
   const circuitOrder = normalizeOrder(await getSetting('circuitOrder'), null);

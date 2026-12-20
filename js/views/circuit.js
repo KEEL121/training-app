@@ -12,8 +12,8 @@
 //   実行中に設定を変えても走行中のセッションは影響を受けない
 // - 完了/終了時: 各マシン→workouts、階段昇降→cardio を生成(カロリーは既存ロジックで自動算出)
 
-import { el, clear, uuid, todayStr, fmtNum, formatDateJa } from '../util.js';
-import { isApp, circuitClock, vibrateAlarm } from '../platform.js';
+import { el, clear, uuid, todayStr, fmtNum, formatDateJa, isVibrationOn } from '../util.js';
+import { isApp, circuitClock, vibrateAlarm, canVibrate, saveVibration } from '../platform.js';
 import { get, getAll, getAllByIndex, put, getSetting, putSetting } from '../db.js';
 import {
   DEFAULT_CIRCUIT, LEVEL_MAX, buildSegments, totalSeconds, formatTotal,
@@ -120,7 +120,9 @@ async function renderPrep(container, today, timing) {
   if (isApp()) {
     container.append(el('p', {
       class: 'caption mb-2',
-      text: '画面を消しても進みます。切り替わりは振動の回数で分かります(マシン3回・階段昇降2回・休憩1回)。',
+      text: isVibrationOn()
+        ? '画面を消しても進みます。切り替わりは振動の回数で分かります(マシン3回・階段昇降2回・休憩1回)。'
+        : '画面を消しても進みます。振動がオフなので、切り替わりはロック画面の通知で確かめてください。',
     }));
   }
 
@@ -198,7 +200,7 @@ async function renderPrep(container, today, timing) {
     if (isApp()) {
       startBtn.disabled = true; // 許可の画面が出ている間の二重押しを防ぐ
       if (await circuitClock.allowNotification() !== 'granted') {
-        toast('通知がオフのため、ロック画面に残り時間が出ません(振動はします)');
+        toast(`通知がオフのため、ロック画面に残り時間が出ません${isVibrationOn() ? '(振動はします)' : ''}`);
       }
     }
     for (const id of order) levels[id] = steppers[id] ? steppers[id].get() : null;
@@ -272,6 +274,15 @@ async function renderTimer(container, state, today, timing) {
   const progressText = el('div', { class: 'caption text-center' });
   const progressBar = el('div', { styles: { display: 'flex', gap: '3px', marginTop: '8px' } });
 
+  // 設定画面に移ると一時停止になるので、運動中はここで切り替える
+  const vibrationBtn = el('button', { class: 'btn', onClick: async () => {
+    const on = !isVibrationOn();
+    vibrationBtn.textContent = vibrationLabel(on);
+    await saveVibration(on);
+  } });
+  const vibrationLabel = (on) => `振動 ${on ? 'オン' : 'オフ'}`;
+  vibrationBtn.textContent = vibrationLabel(isVibrationOn());
+
   const card = el('div', { class: 'card', styles: { textAlign: 'center', paddingTop: '32px', paddingBottom: '32px' } },
     segLabel, segName, segMain, nextPreview);
 
@@ -279,6 +290,7 @@ async function renderTimer(container, state, today, timing) {
     el('div', { class: 'view-header' },
       el('button', { class: 'back-btn', 'aria-label': '戻る(中断して再開可)', onClick: () => navigate('/') }, icon('chevronLeft')),
       el('div', { class: 'grow' }, el('h1', { text: 'サーキット' }), progressText),
+      canVibrate() ? vibrationBtn : null,
     ),
     progressBar,
     card,

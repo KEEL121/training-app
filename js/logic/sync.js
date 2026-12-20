@@ -128,7 +128,7 @@ const sanitizers = {
     };
   },
   settings(r) {
-    const allowedKeys = ['profile', 'suggestion', 'restTimer', 'dateCutoff', 'onboarded', 'circuitOrder', 'circuitTiming'];
+    const allowedKeys = ['profile', 'suggestion', 'restTimer', 'dateCutoff', 'onboarded', 'circuitOrder', 'circuitTiming', 'vibration'];
     // deviceId / lastExportAt / activeWorkout / activeCircuitTimer / seedVersion は
     // 端末固有のため取り込まない(seedVersionは端末ごとの補充状態)
     if (typeof r.key !== 'string' || !allowedKeys.includes(r.key)) return null;
@@ -154,6 +154,7 @@ const sanitizers = {
         value = { hour: num(r.value?.hour, 0, 12) ?? 3 };
         break;
       case 'onboarded': value = r.value === true; break;
+      case 'vibration': value = r.value !== false; break;
       case 'circuitOrder': value = normalizeOrder(r.value, null); break;
       case 'circuitTiming': value = normalizeTiming(r.value); break;
     }

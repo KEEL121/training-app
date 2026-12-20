@@ -13,7 +13,8 @@
 //   画面 <── window.onTorekanCircuit() ─────────────────── 「位置が変わった」
 //   画面 ── circuitState() ──> 今の位置(画面はいつもこれに合わせる)
 
-import { vibrate } from './util.js';
+import { vibrate, setVibrationOn } from './util.js';
+import { getSetting, putSetting } from './db.js';
 
 /** @typedef {'saved'|'canceled'|'failed'|'shared'|'granted'|'denied'} AppResult */
 
@@ -65,6 +66,29 @@ export const shareFileInApp = (fileName, text) => request('shareFile', fileName,
 export function vibrateAlarm(pattern) {
   if (!isApp()) { vibrate(/** @type {any} */ (pattern)); return; }
   try { app().vibrateAlarm([pattern].flat().join(',')); } catch { /* 振動は失敗しても致命的でない */ }
+}
+
+/** 振動を使えるか(iPhone のブラウザには機能が無い) */
+export const canVibrate = () => isApp() || 'vibrate' in navigator;
+
+// アプリでは、画面が止まっている間の振動もアプリ側が鳴らすので、ON/OFF をアプリ側にも伝える
+function applyVibration(on) {
+  setVibrationOn(on);
+  if (isApp()) app().setVibration(on);
+}
+
+/** 保存してある振動の ON/OFF を反映する(起動したとき、取り込んだあと) @returns {Promise<boolean>} */
+export async function loadVibration() {
+  const on = (await getSetting('vibration', true)) !== false;
+  applyVibration(on);
+  return on;
+}
+
+/** 振動の ON/OFF を切り替える。ON にしたときは、1回鳴らして知らせる */
+export async function saveVibration(on) {
+  applyVibration(on);
+  if (on) vibrateAlarm(200);
+  await putSetting('vibration', on);
 }
 
 /**

@@ -105,8 +105,15 @@ export function fmtNum(n, digits = 0) {
   });
 }
 
+let vibrationOn = true;
+
+/** 設定で振動を使うことになっているか(切り替えは platform.js の saveVibration) */
+export const isVibrationOn = () => vibrationOn;
+export function setVibrationOn(on) { vibrationOn = on; }
+
 /** バイブレーション(対応端末のみ・失敗無視) */
 export function vibrate(ms = 10) {
+  if (!vibrationOn) return;
   try { navigator.vibrate && navigator.vibrate(ms); } catch { /* noop */ }
 }
 

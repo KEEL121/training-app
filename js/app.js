@@ -4,7 +4,7 @@
 import { defineRoutes, handleRoute, navigate } from './router.js';
 import { openDB, getSetting } from './db.js';
 import { seedIfNeeded } from './seed.js';
-import { isApp, circuitClock } from './platform.js';
+import { isApp, circuitClock, loadVibration } from './platform.js';
 import { startAutoBackup, copyForEmptyRecords, planRestore, restoreCopy } from './logic/backup.js';
 import { formatDateTimeJa } from './util.js';
 import { hydrateStaticIcons } from './ui/icons.js';
@@ -61,6 +61,8 @@ async function main() {
     await offerRestore();
     startAutoBackup(() => toast('記録の控えを作れませんでした。スマホの空き容量を確認してください', { duration: 8000 }));
   }
+
+  await loadVibration();
 
   // 初回はオンボーディングへ
   const onboarded = await getSetting('onboarded');
