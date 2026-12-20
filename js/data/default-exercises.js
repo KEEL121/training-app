@@ -79,6 +79,9 @@ export const DEFAULT_EXERCISES = [
   s('ex-bicep-curl', 'バイセップカール(マシン)', 'arms', { sortOrder: 60 }),
   s('ex-triceps-press', 'トライセッププレス(マシン)', 'arms', { sortOrder: 70 }),
   // ---- 体幹 ----
+  // プレートを自分で掛けるタイプ。サーキットで使うゴム負荷の ex-abdominal とは単位も器具も違うので、
+  // 同じ種目にまとめず別IDにする(まとめるとグラフと提案に両方の記録が混ざる)
+  s('ex-plate-abdominal', 'プレートロード式アブドミナル', 'core', { mets: 3.8, sortOrder: 5 }),
   s('ex-crunch', 'クランチ(腹筋)', 'core', { mets: 3.8, increment: 1.0, sortOrder: 10 }),
   s('ex-leg-raise', 'レッグレイズ', 'core', { mets: 3.8, increment: 1.0, sortOrder: 20 }),
   s('ex-ab-roller', 'アブローラー', 'core', { increment: 1.0, sortOrder: 30 }),

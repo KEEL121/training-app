@@ -1,5 +1,5 @@
 // @ts-check
-// body.js — 体組成入力(体重・体脂肪率)。手動入力+写真読み取り(OCR)起点
+// body.js — 体組成入力(体重・体脂肪率)
 
 import { el, todayStr, formatDateJa } from '../util.js';
 import { get, put, getSetting } from '../db.js';
@@ -8,23 +8,16 @@ import { icon } from '../ui/icons.js';
 import { createStepper } from '../ui/stepper.js';
 import { navigate } from '../router.js';
 
-/**
- * #/body(今日)または #/body/:date(編集)
- * OCR確認画面からは sessionStorage 'ocrResult' = {weightKg, bodyFatPct} 経由でプリフィル
- */
+/** #/body(今日)または #/body/:date(編集) */
 export async function render(container, params) {
   const cutoff = (await getSetting('dateCutoff', { hour: 3 })).hour;
   const date = params.date || todayStr(cutoff);
   const existing = await get('body', date);
   const isEdit = !!(existing && !existing.deletedAt);
 
-  let ocrPrefill = null;
-  try { ocrPrefill = JSON.parse(sessionStorage.getItem('ocrResult') || 'null'); } catch { /* noop */ }
-  sessionStorage.removeItem('ocrResult');
-
   const init = {
-    weightKg: ocrPrefill?.weightKg ?? existing?.weightKg ?? null,
-    bodyFatPct: ocrPrefill?.bodyFatPct ?? existing?.bodyFatPct ?? null,
+    weightKg: existing?.weightKg ?? null,
+    bodyFatPct: existing?.bodyFatPct ?? null,
   };
 
   container.append(
@@ -37,12 +30,6 @@ export async function render(container, params) {
     ),
   );
 
-  if (ocrPrefill) {
-    container.append(el('div', { class: 'banner' },
-      el('span', { text: '📷 写真から読み取った値が入っています。確認・修正して保存してください。' }),
-    ));
-  }
-
   const weightStepper = createStepper({ value: init.weightKg, step: 0.1, unit: 'kg', decimal: true, min: 20, max: 300 });
   const fatStepper = createStepper({ value: init.bodyFatPct, step: 0.1, unit: '%', decimal: true, min: 1, max: 60 });
 
@@ -51,8 +38,6 @@ export async function render(container, params) {
       el('div', { class: 'field' }, el('div', { class: 'field-label', text: '体重' }), weightStepper.root),
       el('div', { class: 'field' }, el('div', { class: 'field-label', text: '体脂肪率(任意)' }), fatStepper.root),
     ),
-    el('button', { class: 'btn btn-cta mb-2', onClick: () => navigate('/ocr') },
-      icon('camera', 20), '写真から読み取り(体重計の表示を撮影)'),
   );
 
   container.append(el('div', { class: 'cta-bar' },
@@ -74,7 +59,7 @@ export async function render(container, params) {
         date, weightKg,
         bodyFatPct: bodyFatPct && bodyFatPct >= 1 && bodyFatPct <= 60 ? bodyFatPct : null,
         muscleKg: existing?.muscleKg ?? null,
-        source: ocrPrefill ? 'ocr' : 'manual',
+        source: 'manual',
         note: existing?.note || '',
         deletedAt: null,
       });

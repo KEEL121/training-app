@@ -10,11 +10,12 @@ import { DEFAULT_CIRCUIT } from './data/circuits.js';
 // バンプすると、旧バージョンのアプリは新しいファイルの取り込みを
 // 明示的に拒否する(sync.js の parseImport)。黙ってフィールドが欠落するより安全。
 // v2: workouts.sets に level(サーキットのゴム負荷レベル) / rpe(体感) を追加
-export const SCHEMA_VERSION = 2;
+// v3: exercises に weightBasisFrom(重さの数え方を変えた日) を追加
+export const SCHEMA_VERSION = 3;
 
 // 既定種目セットのバージョン。新規種目を追加したらバンプする。
 // バンプ時、既存ユーザーにも未登録の既定種目がID照合で一度だけ補充される。
-export const SEED_VERSION = 4;
+export const SEED_VERSION = 5;
 
 export const DEFAULT_SUGGESTION = { targetRepsHigh: 10, targetRepsLow: 8, recoveryHours: 48 };
 export const DEFAULT_REST_TIMER = { sec: 90, enabled: true };

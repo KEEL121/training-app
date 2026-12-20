@@ -2,10 +2,11 @@
 // history.js — 記録履歴(日付降順・編集・論理削除+Undo)
 
 import { el, clear, formatDateJa, fmtNum } from '../util.js';
-import { getAll, softDelete, restore, getSetting } from '../db.js';
+import { get, getAll, put, softDelete, restore, getSetting } from '../db.js';
 import { volume, isCircuitRecord, maxLevel } from '../logic/stats.js';
 import { workoutKcal, cardioKcal, resolveWeight } from '../logic/calories.js';
-import { toast, openActionMenu } from '../ui/components.js';
+import { MUSCLE_GROUPS } from '../data/default-exercises.js';
+import { toast, openActionMenu, openModal } from '../ui/components.js';
 import { icon } from '../ui/icons.js';
 import { navigate } from '../router.js';
 
@@ -68,7 +69,7 @@ export async function render(container) {
       block.append(itemRow(
         'scale',
         '体組成',
-        `${b.weightKg}kg${b.bodyFatPct != null ? ` / 体脂肪 ${b.bodyFatPct}%` : ''}${b.source === 'ocr' ? '(写真読取)' : ''}`,
+        `${b.weightKg}kg${b.bodyFatPct != null ? ` / 体脂肪 ${b.bodyFatPct}%` : ''}`,
         [
           { label: '編集', iconName: 'edit', onSelect: () => navigate(`/body/${b.date}`) },
           delAction('body', b.date, '体組成記録'),
@@ -98,6 +99,8 @@ export async function render(container) {
           : `${maxW}kg × ${sets.map((s) => s.reps).join('/')} ・ ${fmtNum(volume(w))}kg${kcalStr}`,
         [
           { label: '編集', iconName: 'edit', onSelect: () => navigate(`/workout-rec/${w.id}`) },
+          // サーキットの記録はマシンとレベルが対になっているので、付け替えの対象にしない
+          ...(circuit ? [] : [{ label: '種目を変更', iconName: 'dumbbell', onSelect: () => changeExercise(w) }]),
           delAction('workouts', w.id, ex ? ex.name : '記録'),
         ],
         () => navigate(`/workout-rec/${w.id}`),
@@ -151,6 +154,42 @@ export async function render(container) {
         openActionMenu(actions);
       } }, icon('more', 18)),
     );
+  }
+
+  /** 別の種目で付けてしまった記録を、正しい種目に付け替える(重量・回数・日付はそのまま) */
+  function changeExercise(w) {
+    const select = el('select', { 'aria-label': '変更先の種目' },
+      ...MUSCLE_GROUPS.map((g) => el('optgroup', { label: g.label },
+        ...exercises
+          .filter((e) => e.type === 'strength' && e.muscleGroup === g.key)
+          .sort((a, b) => a.sortOrder - b.sortOrder)
+          .map((e) => el('option', { value: e.id, text: e.name })))),
+    );
+    select.value = w.exerciseId;
+    const move = async (toId) => {
+      const rec = await get('workouts', w.id);
+      rec.exerciseId = toId;
+      await put('workouts', rec);
+      navigate('/history'); // 再描画
+    };
+    const close = openModal(el('div', {},
+      el('h2', { text: '種目を変更' }),
+      el('p', { class: 'caption mb-2', text: `${formatDateJa(w.date, true)}の「${exById[w.exerciseId]?.name || '(削除された種目)'}」を、別の種目の記録にします。重量と回数はそのままです。` }),
+      el('div', { class: 'field' }, select),
+      el('button', { class: 'btn btn-primary btn-cta mt-2', text: '変更する', onClick: async () => {
+        const from = w.exerciseId;
+        const to = select.value;
+        if (!to || to === from) { close(); return; }
+        // 同じ日に同じ種目の記録が2つあると、記録画面の「続きから」が片方しか開けない
+        if (workouts.some((x) => x.date === w.date && x.exerciseId === to && !isCircuitRecord(x))) {
+          toast(`この日は「${exById[to].name}」の記録がもうあります`);
+          return;
+        }
+        close();
+        await move(to);
+        toast(`「${exById[to].name}」に変更しました`, { actionLabel: '取り消す', onAction: () => move(from) });
+      } }),
+    ));
   }
 
   function delAction(store, key, label) {

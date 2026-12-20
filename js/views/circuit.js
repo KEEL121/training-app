@@ -17,7 +17,7 @@ import {
   normalizeOrder, normalizeTiming,
 } from '../data/circuits.js';
 import { cardioKcal, resolveWeight } from '../logic/calories.js';
-import { isCircuitRecord, maxLevel } from '../logic/stats.js';
+import { suggestLevel } from '../logic/suggestion.js';
 import { beep } from '../ui/rest-timer.js';
 import { openModal } from '../ui/components.js';
 import { icon } from '../ui/icons.js';
@@ -55,17 +55,14 @@ async function renderPrep(container, today, timing) {
   let order = normalizeOrder(await getSetting('circuitOrder'), validIds);
   await putSetting('circuitOrder', order); // 正規化結果を保存
 
-  // 各マシンの前回レベルをプリフィル。
+  // 各マシンの初期レベル。前回と同じか、「楽」が続いていれば1段上(suggestLevel)。
   // 見るのはサーキットのレベル記録だけ — 通常トレのkgは単位が違うので使えない。
   // 旧形式(概算kgで入力していた時期)の記録しか無ければ空欄から始める。
-  const lastLevels = {};
-  const lastRpe = {}; // moveItem が lastLevels を上書きするので別Mapに持つ
+  const plans = {};
+  const levels = {}; // 画面に出す値。並べ替えのときに入力中の値で上書きする
   for (const id of order) {
-    const recs = await getAllByIndex('workouts', 'exerciseId', id);
-    const levelRecs = recs.filter((w) => isCircuitRecord(w) && maxLevel(w) > 0);
-    const latest = levelRecs.sort((a, b) => b.date.localeCompare(a.date))[0];
-    lastLevels[id] = latest ? maxLevel(latest) : null;
-    lastRpe[id] = latest ? ((latest.sets || [])[0]?.rpe ?? null) : null;
+    plans[id] = suggestLevel(await getAllByIndex('workouts', 'exerciseId', id));
+    levels[id] = plans[id].level;
   }
 
   container.append(
@@ -101,14 +98,16 @@ async function renderPrep(container, today, timing) {
 
   /** 前回の結果に応じた助言。秒数は設定で変わるので timing から作る */
   function levelHint(id) {
-    const lv = lastLevels[id];
+    const { lastLevel: lv, lastRpe, raised, hardStreak } = plans[id];
     if (lv == null) {
       return `${timing.machineSec}秒動き続けられて、最後がきついレベル。`
         + '反動を使わずに。無理ならゆっくり動く/次から1段下げる';
     }
     if (lv >= LEVEL_MAX) return '上限に到達。ここからの伸びは通常トレで狙う';
-    if (lastRpe[id] === 1) return `前回は楽でした。レベル${lv + 1} を試しますか`;
-    if (lastRpe[id] === 3) return '前回はきつめ。同じレベルか、1段下げても';
+    if (raised) return `レベル${lv}で「楽」が続いたので、1段上げてあります`;
+    if (lastRpe === 1) return '前回は楽でした。今回も楽なら、次回は1段上げます';
+    if (hardStreak >= 2) return `${hardStreak}回続けて「きつい」です。1段下げても`;
+    if (lastRpe === 3) return '前回はきつめ。同じレベルか、1段下げても';
     return `前回レベル${lv}を完遂。余裕があれば次は1段上げる`;
   }
 
@@ -118,7 +117,7 @@ async function renderPrep(container, today, timing) {
       const ex = exById[id];
       if (!ex) return;
       const stepper = createStepper({
-        value: lastLevels[id], step: 1, unit: 'レベル', decimal: false, min: 1, max: LEVEL_MAX,
+        value: levels[id], step: 1, unit: 'レベル', decimal: false, min: 1, max: LEVEL_MAX,
       });
       steppers[id] = stepper;
       listWrap.append(el('div', { class: 'card mb-2' },
@@ -149,8 +148,8 @@ async function renderPrep(container, today, timing) {
     if (j < 0 || j >= order.length) return;
     // 入力中のレベルを保持してから並べ替え
     const cur = {};
-    for (const id of order) cur[id] = steppers[id] ? steppers[id].get() : lastLevels[id];
-    Object.assign(lastLevels, cur);
+    for (const id of order) cur[id] = steppers[id] ? steppers[id].get() : levels[id];
+    Object.assign(levels, cur);
     [order[i], order[j]] = [order[j], order[i]];
     await putSetting('circuitOrder', order.slice());
     renderList();
@@ -163,7 +162,6 @@ async function renderPrep(container, today, timing) {
   ));
 
   async function start() {
-    const levels = {};
     for (const id of order) levels[id] = steppers[id] ? steppers[id].get() : null;
     const segs = buildSegments(order, timing, DEFAULT_CIRCUIT.aerobicId);
     const newState = {

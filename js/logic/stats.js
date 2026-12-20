@@ -38,6 +38,16 @@ export function isCircuitRecord(workout) {
 }
 
 /**
+ * 今の「重さの数え方」で付けた記録か。
+ * 台の重さを含めるかどうかなど、数え方を途中で変えた種目は weightBasisFrom に変えた日が入る。
+ * それより前の記録は数字の意味が違うので、自己ベスト・重量グラフ・今日の目標には混ぜない
+ * (元の数え方は後から分からないことがあるため、換算はせず分けるだけにする)。
+ */
+export function isCurrentBasis(exercise, workout) {
+  return !exercise?.weightBasisFrom || workout.date >= exercise.weightBasisFrom;
+}
+
+/**
  * 記録内の最大レベル(サーキットのゴム負荷)
  * @returns {number} 0 = レベル記録なし(未完了セットのみの場合も含む)
  */

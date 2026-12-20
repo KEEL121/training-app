@@ -17,7 +17,6 @@ import * as suggestView from './views/suggest.js';
 import * as exercises from './views/exercises.js';
 import * as settings from './views/settings.js';
 import * as onboarding from './views/onboarding.js';
-import * as ocrCapture from './views/ocr-capture.js';
 import * as circuit from './views/circuit.js';
 
 async function main() {
@@ -36,7 +35,6 @@ async function main() {
     { pattern: '/cardio/:id', render: cardio.render, fullscreen: true },
     { pattern: '/body', render: body.render, fullscreen: true },
     { pattern: '/body/:date', render: body.render, fullscreen: true },
-    { pattern: '/ocr', render: ocrCapture.render, fullscreen: true },
     { pattern: '/history', render: history.render, nav: 'history' },
     { pattern: '/charts', render: charts.render, nav: 'charts' },
     { pattern: '/suggest', render: suggestView.render, nav: 'home' },
@@ -52,7 +50,7 @@ async function main() {
     openSheet('記録する', [
       { label: '筋トレ', sub: '種目×重量×回数×セット', iconName: 'dumbbell', onSelect: () => navigate('/workout') },
       { label: '有酸素運動', sub: '時間・距離', iconName: 'run', onSelect: () => navigate('/cardio') },
-      { label: '体組成', sub: '体重・体脂肪率(写真読み取り対応)', iconName: 'scale', onSelect: () => navigate('/body') },
+      { label: '体組成', sub: '体重・体脂肪率', iconName: 'scale', onSelect: () => navigate('/body') },
     ]);
   });
 
