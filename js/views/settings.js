@@ -1,11 +1,12 @@
 // @ts-check
 // settings.js — 設定(プロフィール/提案/タイマー/データ管理/エクスポート・インポート)
 
-import { el, clear, fmtNum, formatDateJa, isStandalone, isIOS } from '../util.js';
+import { el, clear, fmtNum, formatDateJa, localDateStr, isStandalone, isIOS } from '../util.js';
 import {
   getAll, getSetting, putSetting, clearAllStores, isPersisted, requestPersist, storageEstimate, uuid,
 } from '../db.js';
 import { buildExport, exportFileName, parseImport, planMerge, applyMerge } from '../logic/sync.js';
+import { isApp, saveFileInApp, shareFileInApp } from '../platform.js';
 import { seedIfNeeded, DEFAULT_SUGGESTION, DEFAULT_REST_TIMER } from '../seed.js';
 import { DEFAULT_CIRCUIT, TIMING_LIMITS, normalizeTiming, normalizeOrder, formatTotal } from '../data/circuits.js';
 import { toast, openModal, confirmDialog } from '../ui/components.js';
@@ -139,12 +140,21 @@ export async function render(container) {
   const dataSection = sectionCard('データ管理(スマホ⇔PCの同期)',
     el('p', { class: 'caption mb-2', text: 'データはこの端末内にのみ保存されます。別の端末と同期するには、エクスポートしたファイルを相手の端末でインポートしてください。' }),
     el('div', { class: 'caption mb-2', text: lastExportAt
-      ? `最終エクスポート: ${formatDateJa(lastExportAt.slice(0, 10), true)}`
+      ? `最終エクスポート: ${formatDateJa(localDateStr(new Date(lastExportAt)), true)}`
       : '最終エクスポート: なし(バックアップ推奨)' }),
-    el('div', { class: 'row' },
-      el('button', { class: 'btn grow', onClick: doExport }, icon('download', 18), 'エクスポート'),
-      el('button', { class: 'btn grow', onClick: doImport }, icon('upload', 18), 'インポート'),
-    ),
+    ...(isApp() ? [
+      el('button', { class: 'btn btn-cta mb-2', onClick: saveInApp }, icon('download', 18), 'ファイルに保存'),
+      el('div', { class: 'row' },
+        el('button', { class: 'btn grow', onClick: shareInApp }, icon('share', 18), '共有'),
+        el('button', { class: 'btn grow', onClick: doImport }, icon('upload', 18), 'インポート'),
+      ),
+      el('p', { class: 'caption mt-2', text: '「ファイルに保存」できたときだけ、エクスポート済みとして記録します(共有は、渡した先で保存できたか分からないため数えません)。' }),
+    ] : [
+      el('div', { class: 'row' },
+        el('button', { class: 'btn grow', onClick: doExport }, icon('download', 18), 'エクスポート'),
+        el('button', { class: 'btn grow', onClick: doImport }, icon('upload', 18), 'インポート'),
+      ),
+    ]),
   );
   container.append(dataSection);
 
@@ -154,7 +164,11 @@ export async function render(container) {
   const usageText = estimate
     ? `使用量: ${fmtNum((estimate.usage || 0) / 1024 / 1024, 1)}MB`
     : '使用量: 不明';
-  const storageCard = sectionCard('ストレージ保護',
+  // アプリの記録はブラウザと違い、OS が空き容量の都合で消すことはない。保護の許可や案内は出さない
+  const storageCard = isApp() ? sectionCard('記録の保存場所',
+    el('div', { class: 'caption mb-2', text: usageText }),
+    el('p', { class: 'caption', text: '※ 記録はこのアプリの中にだけあります。アプリを削除したり、スマホの設定でこのアプリの「ストレージを消去」をすると消えます。Google への自動バックアップもしていないので、定期的に「ファイルに保存」してください。' }),
+  ) : sectionCard('ストレージ保護',
     el('div', { class: 'row-between mb-2' },
       el('span', { text: '保護されたストレージ' }),
       el('span', { class: persisted ? 'text-accent' : 'text-warn', text: persisted ? '✓ 有効' : '✕ 未許可' }),
@@ -192,6 +206,20 @@ export async function render(container) {
   container.append(el('p', { class: 'caption text-center mt-4', text: 'トレ管 v1.0 — データは端末内にのみ保存されます' }));
 
   /* ============ エクスポート処理 ============ */
+  async function saveInApp() {
+    const result = await saveFileInApp(exportFileName(), JSON.stringify(await buildExport()));
+    if (result === 'canceled') return;
+    if (result !== 'saved') { toast('保存できませんでした。もう一度お試しください'); return; }
+    await putSetting('lastExportAt', new Date().toISOString());
+    toast('保存しました(ファイルは他人に渡らないよう注意)');
+    navigate('/settings');
+  }
+
+  async function shareInApp() {
+    const result = await shareFileInApp(exportFileName(), JSON.stringify(await buildExport()));
+    if (result !== 'shared') toast('共有画面を開けませんでした');
+  }
+
   async function doExport() {
     const payload = await buildExport();
     const json = JSON.stringify(payload);

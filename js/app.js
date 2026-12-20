@@ -4,6 +4,7 @@
 import { defineRoutes, handleRoute, navigate } from './router.js';
 import { openDB, getSetting } from './db.js';
 import { seedIfNeeded } from './seed.js';
+import { isApp } from './platform.js';
 import { hydrateStaticIcons } from './ui/icons.js';
 import { openSheet, toast } from './ui/components.js';
 
@@ -66,6 +67,7 @@ async function main() {
 
 /* ---- Service Worker登録+更新トースト ---- */
 function registerSW() {
+  if (isApp()) return; // アプリではファイルが同梱されているので、オフライン用の仕組みは要らない
   if (!('serviceWorker' in navigator)) return;
   navigator.serviceWorker.register('./sw.js').then((reg) => {
     // 更新検出 → トーストで案内

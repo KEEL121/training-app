@@ -4,7 +4,7 @@
 //
 // ★リリース手順: ファイルを変更したら必ず SHELL_VERSION を上げること(README参照)
 
-const SHELL_VERSION = 'v8';
+const SHELL_VERSION = 'v9';
 const SHELL_CACHE = `app-shell-${SHELL_VERSION}`;
 
 const SHELL_FILES = [
@@ -17,6 +17,7 @@ const SHELL_FILES = [
   './js/router.js',
   './js/db.js',
   './js/seed.js',
+  './js/platform.js',
   './js/util.js',
   './js/data/default-exercises.js',
   './js/data/circuits.js',

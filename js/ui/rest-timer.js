@@ -5,7 +5,8 @@
 // - sessionStorageに保持し、画面再描画でも継続
 // - 終了時: バイブ+短いビープ音(WebAudio)
 
-import { el, vibrate } from '../util.js';
+import { el } from '../util.js';
+import { vibrateAlarm } from '../platform.js';
 
 const KEY = 'restTimerEnd';
 let intervalId = null;
@@ -79,7 +80,7 @@ function tick() {
 
 function finish() {
   stopRestTimer();
-  vibrate([150, 80, 150]);
+  vibrateAlarm([150, 80, 150]);
   beep();
 }
 
