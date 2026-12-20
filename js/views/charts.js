@@ -5,11 +5,11 @@
 // 3. 週次ボリューム(部位別積み上げ)
 // 4. 週次消費カロリー(筋トレ/有酸素積み上げ)
 
-import { el, clear, localDateStr, parseLocal, fmtNum } from '../util.js';
+import { el, clear, localDateStr, parseLocal, fmtNum, formatDateJa } from '../util.js';
 import { getAll, getSetting } from '../db.js';
 import {
   movingAvg7, weeklyVolumeByGroup, weeklyKcal, maxWeight, e1RM, personalBests,
-  isCircuitRecord, maxLevel,
+  isCircuitRecord, isCurrentBasis, maxLevel,
 } from '../logic/stats.js';
 import { MUSCLE_GROUPS, MUSCLE_LABEL } from '../data/default-exercises.js';
 import { LEVEL_MAX } from '../data/circuits.js';
@@ -221,17 +221,23 @@ export async function render(container) {
     const inRange = workouts
       .filter((w) => w.exerciseId === selectedExId && w.date >= cut)
       .sort((a, b) => a.date.localeCompare(b.date));
-    const normalRecs = inRange.filter((w) => !isCircuitRecord(w));
+    // 重さの数え方を変えた種目は、変える前の記録も載せない(数字の意味が違い、急落や
+    // 二度と超えられない自己ベストに見えてしまうため)
+    const selectedEx = exById[selectedExId];
+    const isComparable = (w) => !isCircuitRecord(w) && isCurrentBasis(selectedEx, w);
+    const normalRecs = inRange.filter(isComparable);
+    const hiddenOld = inRange.some((w) => !isCircuitRecord(w) && !isCurrentBasis(selectedEx, w));
     const levelRecs = inRange.filter((w) => isCircuitRecord(w) && maxLevel(w) > 0);
 
     const allTimeNormal = workouts
-      .filter((w) => w.exerciseId === selectedExId && !isCircuitRecord(w));
+      .filter((w) => w.exerciseId === selectedExId && isComparable(w));
     const { best, prDates } = personalBests(allTimeNormal);
     const bestLevel = levelRecs.reduce((m, w) => Math.max(m, maxLevel(w)), 0);
     // 空文字にすると chartBox の visually-hidden な代替テキストごと消えるので、
     // レベル記録しか無い種目でも何か出す
-    const summary = best > 0 ? `自己ベスト ${best}kg`
-      : (bestLevel > 0 ? `サーキット最高レベル ${bestLevel}` : '');
+    const summary = (best > 0 ? `自己ベスト ${best}kg`
+      : (bestLevel > 0 ? `サーキット最高レベル ${bestLevel}` : ''))
+      + (hiddenOld ? ` ※${formatDateJa(selectedEx.weightBasisFrom)}より前は重さの数え方が違うため載せていません(履歴にはあります)` : '');
 
     const canvas = chartBox('種目別の重量推移', summary, exercisedIds.length ? select : null);
     if (!selectedExId || normalRecs.length + levelRecs.length === 0) {

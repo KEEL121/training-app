@@ -70,6 +70,9 @@ const sanitizers = {
       isCompound: bool(r.isCompound),
       hasDistance: bool(r.hasDistance),
       sortOrder: num(r.sortOrder, 0, 100000) ?? 500,
+      // 無いときはキーごと付けない(null を足すと、内容が同じ種目まで「更新あり」と判定される)
+      ...(typeof r.weightBasisFrom === 'string' && DATE_RE.test(r.weightBasisFrom)
+        ? { weightBasisFrom: r.weightBasisFrom } : {}),
       ...timestamps(r),
     };
   },

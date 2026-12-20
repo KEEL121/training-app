@@ -1,7 +1,7 @@
 // @ts-check
 // exercises.js — 種目マスタ管理画面(追加/編集/無効化)
 
-import { el, clear, uuid } from '../util.js';
+import { el, clear, uuid, formatDateJa } from '../util.js';
 import { getAll, put, softDelete, restore } from '../db.js';
 import { MUSCLE_GROUPS, MUSCLE_LABEL } from '../data/default-exercises.js';
 import { toast, openModal, openActionMenu } from '../ui/components.js';
@@ -60,6 +60,7 @@ export async function render(container) {
             class: 'li-sub',
             text: ex.type === 'strength'
               ? `METs ${ex.mets} / 重量刻み ${ex.increment}kg${ex.isCompound ? ' / 複合種目' : ''}`
+                + (ex.weightBasisFrom ? ` / 重さの数え方を${formatDateJa(ex.weightBasisFrom, true)}に変更` : '')
               : `METs ${ex.mets}${ex.hasDistance ? ' / 距離入力あり' : ''}`,
           }),
         ),
@@ -109,6 +110,7 @@ function editExercise(exercise, onSaved) {
   groupSelect.value = ex.muscleGroup || 'chest';
   const metsInput = el('input', { type: 'number', step: '0.1', min: '1', max: '20', value: String(ex.mets) });
   const incInput = el('input', { type: 'number', step: '0.5', min: '0', max: '50', value: String(ex.increment) });
+  const basisInput = el('input', { type: 'date', value: ex.weightBasisFrom || '' });
   const compoundCheck = el('input', { type: 'checkbox' });
   compoundCheck.checked = !!ex.isCompound;
   const distanceCheck = el('input', { type: 'checkbox' });
@@ -117,7 +119,12 @@ function editExercise(exercise, onSaved) {
   const strengthFields = el('div', {},
     el('div', { class: 'field' }, el('div', { class: 'field-label', text: '部位' }), groupSelect),
     el('div', { class: 'field' }, el('div', { class: 'field-label', text: '重量の刻み幅(kg)— 提案時の増加単位' }), incInput),
-    el('label', { class: 'field row' }, compoundCheck, '複合種目(BIG3など。提案で優先される)'),
+    el('label', { class: 'field row' }, compoundCheck, '複合種目(BIG3など。種目一覧で上に出る)'),
+    el('div', { class: 'field' },
+      el('div', { class: 'field-label', text: '重さの数え方を変えた日(任意)' }),
+      basisInput,
+      el('div', { class: 'caption mt-2', text: '台の重さを含めるのをやめた、など。この日より前の記録は、自己ベスト・重量グラフ・今日の目標に使いません(履歴には残ります)' }),
+    ),
   );
   const cardioFields = el('div', {},
     el('label', { class: 'field row' }, distanceCheck, '距離も記録する(ランニングなど)'),
@@ -142,8 +149,12 @@ function editExercise(exercise, onSaved) {
       if (!name) { toast('種目名を入力してください'); return; }
       const mets = parseFloat(metsInput.value);
       const increment = parseFloat(incInput.value);
+      const { weightBasisFrom: _old, ...base } = ex; // 空欄にしたらキーごと外す
+      const basis = typeSelect.value === 'strength' && /^\d{4}-\d{2}-\d{2}$/.test(basisInput.value)
+        ? { weightBasisFrom: basisInput.value } : {};
       await put('exercises', {
-        ...ex,
+        ...base,
+        ...basis,
         name: name.slice(0, 100),
         type: typeSelect.value,
         muscleGroup: typeSelect.value === 'strength' ? groupSelect.value : null,

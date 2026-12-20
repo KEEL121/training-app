@@ -46,8 +46,8 @@ export async function render(container) {
   container.append(sectionCard('トレーニング設定',
     el('label', { class: 'field row' }, restEnabledCheck, 'レストタイマー+画面スリープ防止を使う'),
     el('div', { class: 'field' }, el('div', { class: 'field-label', text: 'レストタイマー(秒)' }), restSecInput),
-    el('div', { class: 'field' }, el('div', { class: 'field-label', text: '提案: 目標回数(全セット達成で重量アップ)' }), repsHighInput),
-    el('div', { class: 'field' }, el('div', { class: 'field-label', text: '提案: 部位の回復時間(時間)' }), recoveryInput),
+    el('div', { class: 'field' }, el('div', { class: 'field-label', text: '今日の目標: 回数(全セット達成で重量アップ)' }), repsHighInput),
+    el('div', { class: 'field' }, el('div', { class: 'field-label', text: 'いつものメニュー: 部位を休ませる時間(時間)' }), recoveryInput),
     el('button', { class: 'btn', text: '保存', onClick: async () => {
       const sec = parseInt(restSecInput.value, 10);
       await putSetting('restTimer', {
@@ -160,15 +160,6 @@ export async function render(container) {
       el('span', { class: persisted ? 'text-accent' : 'text-warn', text: persisted ? '✓ 有効' : '✕ 未許可' }),
     ),
     el('div', { class: 'caption mb-2', text: usageText }),
-    el('button', { class: 'btn mb-2', text: 'オフラインOCRを準備(約20MB)', onClick: async () => {
-      if (!navigator.serviceWorker || !navigator.serviceWorker.controller) {
-        toast('オフライン機能が未初期化です。ページを再読み込みしてください');
-        return;
-      }
-      // 取得対象はSW側のホワイトリスト(OCR_FILES)で固定。ここではトリガーのみ送る。
-      navigator.serviceWorker.controller.postMessage({ type: 'CACHE_OCR' });
-      toast('バックグラウンドで取得を開始しました(Wi-Fi推奨)');
-    } }),
     !persisted ? el('button', { class: 'btn', text: '保護を再リクエスト', onClick: async () => {
       const ok = await requestPersist();
       toast(ok ? '保護が有効になりました' : 'ブラウザに拒否されました(ホーム画面に追加すると有効になりやすくなります)');

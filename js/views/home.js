@@ -1,12 +1,12 @@
 // @ts-check
 // home.js — ホーム/ダッシュボード
-// 今日のサマリ・進行中セッション再開・今日の提案・体重ミニ表示・バックアップ催促
+// 進行中セッション再開・通った回数・いつものメニュー・体重ミニ表示・今日の記録・バックアップ催促
 
-import { el, todayStr, formatDateJa, fmtNum, weekStart, daysBetween } from '../util.js';
+import { el, todayStr, formatDateJa, fmtNum, daysBetween } from '../util.js';
 import { get, getAll, getSetting } from '../db.js';
 import { volume, isCircuitRecord, maxLevel } from '../logic/stats.js';
 import { workoutKcal, cardioKcal, resolveWeight } from '../logic/calories.js';
-import { suggest } from '../logic/suggestion.js';
+import { buildRoutine, describeTarget } from '../logic/suggestion.js';
 import { DEFAULT_SUGGESTION } from '../seed.js';
 import { formatTotal, normalizeOrder, normalizeTiming } from '../data/circuits.js';
 import { icon } from '../ui/icons.js';
@@ -74,12 +74,15 @@ export async function render(container) {
   const grid = el('div', { class: 'home-grid' });
   container.append(grid);
 
-  /* ---- 今週のボリューム + 今日のカロリー ---- */
-  const thisWeek = weekStart(today);
-  const weekVol = workouts.filter((w) => weekStart(w.date) === thisWeek).reduce((s, w) => s + volume(w), 0);
-  const prevWeekStart = weekStart(addDays(thisWeek, -7));
-  const prevVol = workouts.filter((w) => weekStart(w.date) === prevWeekStart).reduce((s, w) => s + volume(w), 0);
-  const diffPct = prevVol > 0 ? Math.round(((weekVol - prevVol) / prevVol) * 100) : null;
+  /* ---- 通った回数 + 今日のカロリー ---- */
+  // 週ごとの比較は、休んだ週があると「先週比 -100%」のような数字になって役に立たないため使わない
+  const trainedDays = [...new Set([...workouts, ...cardio].map((r) => r.date))].sort();
+  const monthCount = trainedDays.filter((d) => d.slice(0, 7) === today.slice(0, 7)).length;
+  const lastDay = trainedDays.filter((d) => d < today).pop();
+  const trainedToday = trainedDays.includes(today);
+  const visitNote = lastDay
+    ? `前回(${formatDateJa(lastDay)})から${daysBetween(today, lastDay)}日${trainedToday ? 'ぶり' : ''}`
+    : (trainedToday ? '今日が最初の記録です' : 'まだ記録がありません');
 
   let todayKcal = 0;
   const weightToday = resolveWeight(today, bodies, profile);
@@ -98,11 +101,9 @@ export async function render(container) {
 
   grid.append(
     el('div', { class: 'card' },
-      el('div', { class: 'section-title', text: '今週のボリューム' }),
-      el('div', { class: 'hero-num', text: fmtNum(weekVol) + ' kg' }),
-      diffPct != null
-        ? el('div', { class: 'caption ' + (diffPct >= 0 ? 'text-accent' : ''), text: `先週比 ${diffPct >= 0 ? '+' : ''}${diffPct}%` })
-        : el('div', { class: 'caption', text: '今週も積み上げよう' }),
+      el('div', { class: 'section-title', text: '今月のトレーニング' }),
+      el('div', { class: 'hero-num', text: `${monthCount} 回` }),
+      el('div', { class: 'caption', text: visitNote }),
     ),
     el('div', { class: 'card' },
       el('div', { class: 'section-title', text: '今日の消費カロリー' }),
@@ -126,40 +127,35 @@ export async function render(container) {
       : el('div', { class: 'caption', text: '未記録 — タップでグラフ、下のボタンで記録' }),
   ));
 
-  /* ---- 今日の提案カード ---- */
-  const suggestion = suggest(workouts, exercises, params, today);
-  const suggestCard = el('div', { class: 'card' },
+  /* ---- いつものメニュー ---- */
+  const routine = buildRoutine(workouts, exercises, params, today);
+  const routineCard = el('div', { class: 'card span-2' },
     el('div', { class: 'row-between' },
-      el('div', { class: 'section-title', text: `今日の提案 ▸ ${suggestion.targetGroupLabel}` }),
-      el('button', { class: 'btn btn-ghost', text: 'すべて見る', onClick: () => navigate('/suggest') }),
+      el('div', { class: 'section-title', text: 'いつものメニュー' }),
+      el('button', { class: 'btn btn-ghost', text: '詳しく', onClick: () => navigate('/suggest') }),
     ),
-    suggestion.circuitNote ? el('p', { class: 'caption text-warn', text: suggestion.circuitNote }) : null,
   );
-  if (suggestion.items.length > 0) {
-    for (const item of suggestion.items.slice(0, 3)) {
-      const setsLabel = item.sets[0]?.weight != null
-        ? `${item.sets[0].weight}kg × ${item.sets[0].reps}回 × ${item.sets.length}セット`
-        : `${item.sets[0]?.reps ?? 10}回 × ${item.sets.length}セット(重量は調整)`;
-      suggestCard.append(el('div', {
-        class: 'list-item',
-        role: 'button', tabindex: '0',
-        onClick: () => {
-          sessionStorage.setItem('prefill', JSON.stringify({ exerciseId: item.exerciseId, sets: item.sets }));
-          navigate(`/workout/${item.exerciseId}`);
-        },
-      },
-        el('div', { class: 'li-main' },
-          el('div', { class: 'li-title', text: item.exerciseName }),
-          el('div', { class: 'li-sub', text: setsLabel }),
-        ),
-        item.deload ? el('span', { class: 'pill warn', text: 'デロード' }) : icon('chevronRight', 18),
-      ));
-    }
-  } else {
-    suggestCard.append(el('p', { class: 'caption', text: '記録が増えると、前回の内容に基づいた提案が表示されます。' }));
+  for (const item of routine.items) {
+    const open = () => navigate(`/workout/${item.exerciseId}`); // 目標は記録画面が同じ計算で入れる
+    routineCard.append(el('div', {
+      class: 'list-item',
+      role: 'button', tabindex: '0',
+      onClick: open,
+      onKeydown: (e) => { if (e.key === 'Enter') open(); },
+    },
+      el('div', { class: 'li-main' },
+        el('div', { class: 'li-title', text: item.exerciseName }),
+        el('div', { class: 'li-sub', text: item.doneToday ? '今日は記録済み' : `目標 ${describeTarget(item.sets)}` }),
+      ),
+      item.extra && !item.doneToday ? el('span', { class: 'pill', text: '久しぶり' }) : null,
+      item.deload && !item.doneToday ? el('span', { class: 'pill warn', text: '重量を下げる' }) : null,
+      item.doneToday ? el('span', { class: 'pill accent', text: '✓ 済み' }) : icon('chevronRight', 18),
+    ));
   }
-  if (grid.classList) suggestCard.classList.add('span-2');
-  grid.append(suggestCard);
+  if (routine.items.length === 0) {
+    routineCard.append(el('p', { class: 'caption', text: '筋トレを記録すると、よくやる種目と今日の目標がここに出ます。' }));
+  }
+  grid.append(routineCard);
 
   /* ---- クイック記録ボタン ---- */
   // 所要時間は設定(台数×秒数)から算出 — 設定を変えたらラベルも追従する
@@ -206,12 +202,4 @@ export async function render(container) {
     }
     grid.append(summary);
   }
-}
-
-function addDays(dateStr, days) {
-  const [y, m, d] = dateStr.split('-').map(Number);
-  const dt = new Date(y, m - 1, d + days);
-  const mm = String(dt.getMonth() + 1).padStart(2, '0');
-  const dd = String(dt.getDate()).padStart(2, '0');
-  return `${dt.getFullYear()}-${mm}-${dd}`;
 }
