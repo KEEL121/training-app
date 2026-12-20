@@ -41,7 +41,7 @@
 ## ローカルでの動作確認
 
 ```
-cd トレーニング管理アプリ
+cd 12_TrainingManagementApp
 python -m http.server 8000
 ```
 

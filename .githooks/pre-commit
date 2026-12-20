@@ -24,8 +24,9 @@ add_violation() {
   violations="${violations}${nl}  [$1] $2"
 }
 
-# ステージされた追加/変更ファイル(削除・リネーム元は除く)
-staged=$(git -c core.quotepath=false diff --cached --name-only --diff-filter=AM)
+# ステージされた追加/コピー/変更/リネーム先のファイル(削除は除く)。
+# リネーム(R)を外すと、名前を変えただけのファイルが検査をすり抜ける
+staged=$(git -c core.quotepath=false diff --cached --name-only --diff-filter=ACMR)
 
 while IFS= read -r f; do
   [ -z "$f" ] && continue
